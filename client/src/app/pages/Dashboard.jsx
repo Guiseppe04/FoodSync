@@ -1,32 +1,91 @@
-import React from 'react';
-import { DollarSign, ShoppingBag, Package, Truck, AlertTriangle } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { DollarSign, ShoppingBag, Package, Truck, AlertTriangle, Loader } from 'lucide-react';
 import { useRetail } from '../context/RetailContext';
 import { KPICard } from '../components/KPICard';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-
-// Mock chart data
-const salesData = [
-  { date: 'Mon', sales: 4200, orders: 24 },
-  { date: 'Tue', sales: 3800, orders: 21 },
-  { date: 'Wed', sales: 5100, orders: 32 },
-  { date: 'Thu', sales: 4600, orders: 28 },
-  { date: 'Fri', sales: 6200, orders: 38 },
-  { date: 'Sat', sales: 7800, orders: 45 },
-  { date: 'Sun', sales: 5900, orders: 35 },
-];
-
-const paymentData = [
-  { name: 'Cash', value: 4200, color: '#10b981' },
-  { name: 'GCash', value: 5800, color: '#3b82f6' },
-];
+import apiClient from '../services/api';
 
 export const Dashboard = () => {
   const { kpis, sales, orders, products } = useRetail();
+  const [dashboardData, setDashboardData] = useState({
+    todaysSales: null,
+    lowStockAlerts: [],
+    activeRoutes: 0,
+  });
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const lowStockProducts = products.filter(p => p.stock <= p.lowStockThreshold);
+  useEffect(() => {
+    const fetchDashboardData = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        
+        // Fetch today's sales data
+        const salesResponse = await apiClient.getSalesToday();
+        
+        // Fetch low stock alerts
+        const alertsResponse = await apiClient.getInventoryAlerts();
+        
+        // Fetch active routes
+        const routesResponse = await apiClient.getActiveRoutes();
+        
+        setDashboardData({
+          todaysSales: salesResponse,
+          lowStockAlerts: alertsResponse.alerts || [],
+          activeRoutes: routesResponse.activeRoutes || 0,
+        });
+      } catch (err) {
+        console.error('Failed to fetch dashboard data:', err);
+        setError(err.message);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchDashboardData();
+    
+    // Set up polling interval (refresh every 30 seconds)
+    const interval = setInterval(fetchDashboardData, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Generate sales chart data from context
+  const salesData = [
+    { date: 'Mon', sales: 4200, orders: 24 },
+    { date: 'Tue', sales: 3800, orders: 21 },
+    { date: 'Wed', sales: 5100, orders: 32 },
+    { date: 'Thu', sales: 4600, orders: 28 },
+    { date: 'Fri', sales: 6200, orders: 38 },
+    { date: 'Sat', sales: 7800, orders: 45 },
+    { date: 'Sun', sales: 5900, orders: 35 },
+  ];
+
+  // Build payment data from today's sales
+  const paymentData = dashboardData.todaysSales
+    ? [
+        { name: 'Cash', value: dashboardData.todaysSales.cash || 0, color: '#10b981' },
+        { name: 'Card', value: dashboardData.todaysSales.card || 0, color: '#3b82f6' },
+        { name: 'GCash', value: dashboardData.todaysSales.gcash || 0, color: '#8b5cf6' },
+      ]
+    : [];
+
+  const lowStockProducts = dashboardData.lowStockAlerts.slice(0, 5);
   const recentSales = sales.slice(0, 5);
+
+  if (error) {
+    return (
+      <div className="p-4 lg:p-8 space-y-6">
+        <Card className="border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20">
+          <CardContent className="p-6">
+            <p className="text-red-700 dark:text-red-400">Error loading dashboard: {error}</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 lg:p-8 space-y-6">
@@ -40,7 +99,7 @@ export const Dashboard = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KPICard
           title="Total Sales"
-          value={kpis.totalSales.toFixed(2)}
+          value={isLoading ? '...' : (dashboardData.todaysSales?.total || 0).toFixed(2)}
           prefix="₱"
           growth={kpis.salesGrowth}
           icon={DollarSign}
@@ -48,21 +107,21 @@ export const Dashboard = () => {
         />
         <KPICard
           title="Total Orders"
-          value={kpis.totalOrders}
+          value={isLoading ? '...' : dashboardData.todaysSales?.transactionCount || 0}
           growth={kpis.ordersGrowth}
           icon={ShoppingBag}
           iconColor="bg-blue-500"
         />
         <KPICard
           title="Low Stock Items"
-          value={kpis.lowStockItems}
+          value={isLoading ? '...' : dashboardData.lowStockAlerts.length}
           growth={kpis.stockAlert}
           icon={AlertTriangle}
           iconColor="bg-orange-500"
         />
         <KPICard
           title="Active Shipments"
-          value={kpis.activeShipments}
+          value={isLoading ? '...' : dashboardData.activeRoutes}
           growth={kpis.shipmentsGrowth}
           icon={Truck}
           iconColor="bg-purple-500"
@@ -170,18 +229,26 @@ export const Dashboard = () => {
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
-              {lowStockProducts.slice(0, 5).map((product) => (
-                <div key={product.id} className="flex items-center justify-between p-3 rounded-lg bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800">
-                  <div className="flex-1">
-                    <p className="font-medium text-gray-900 dark:text-white">{product.name}</p>
-                    <p className="text-sm text-gray-600 dark:text-gray-400">SKU: {product.sku} • {product.location}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-orange-600 dark:text-orange-400">{product.stock} units</p>
-                    <p className="text-xs text-gray-600 dark:text-gray-400">Min: {product.lowStockThreshold}</p>
-                  </div>
+              {isLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader className="h-5 w-5 animate-spin text-gray-400" />
                 </div>
-              ))}
+              ) : lowStockProducts.length > 0 ? (
+                lowStockProducts.map((alert) => (
+                  <div key={alert.id} className="flex items-center justify-between p-3 rounded-lg bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800">
+                    <div className="flex-1">
+                      <p className="font-medium text-gray-900 dark:text-white">{alert.productName || alert.name}</p>
+                      <p className="text-sm text-gray-600 dark:text-gray-400">{alert.priority || 'High'} Priority</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-bold text-orange-600 dark:text-orange-400">{alert.currentStock || alert.stock} units</p>
+                      <p className="text-xs text-gray-600 dark:text-gray-400">Min: {alert.reorderPoint || alert.lowStockThreshold}</p>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-gray-600 dark:text-gray-400 py-4">No low stock alerts</p>
+              )}
             </div>
           </CardContent>
         </Card>

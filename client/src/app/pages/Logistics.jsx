@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRetail } from '../context/RetailContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { Separator } from '../components/ui/separator';
-import { Package, Truck, CheckCircle, XCircle, Clock, MapPin } from 'lucide-react';
+import { Package, Truck, CheckCircle, XCircle, Clock, MapPin, Loader } from 'lucide-react';
 import { Progress } from '../components/ui/progress';
+import apiClient from '../services/api';
 
 const getStatusIcon = (status) => {
   switch (status) {
@@ -41,21 +42,77 @@ const getStatusProgress = (status) => {
 
 export const Logistics = () => {
   const { orders } = useRetail();
-  const [selectedOrder, setSelectedOrder] = useState(orders[0]);
+  const [logisticsData, setLogisticsData] = useState({
+    activeRoutes: [],
+    orders: orders || [],
+  });
+  const [selectedOrder, setSelectedOrder] = useState(orders?.[0] || null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const fetchLogisticsData = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        
+        // Fetch active routes/orders
+        const routesResponse = await apiClient.getActiveRoutes();
+        
+        setLogisticsData({
+          activeRoutes: routesResponse.orders || [],
+          orders: routesResponse.orders || orders || [],
+        });
+        
+        // Set first order as selected
+        if (routesResponse.orders && routesResponse.orders.length > 0 && !selectedOrder) {
+          setSelectedOrder(routesResponse.orders[0]);
+        }
+      } catch (err) {
+        console.error('Failed to fetch logistics data:', err);
+        setError(err.message);
+        // Fallback to context data
+        setLogisticsData({
+          activeRoutes: orders || [],
+          orders: orders || [],
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchLogisticsData();
+    
+    // Set up polling interval (refresh every 300 seconds = 5 minutes)
+    const interval = setInterval(fetchLogisticsData, 300000);
+    return () => clearInterval(interval);
+  }, [orders, selectedOrder]);
 
   const statusCounts = {
-    pending: orders.filter(o => o.status === 'pending').length,
-    processing: orders.filter(o => o.status === 'processing').length,
-    shipped: orders.filter(o => o.status === 'shipped').length,
-    delivered: orders.filter(o => o.status === 'delivered').length,
+    pending: logisticsData.orders.filter(o => o.status === 'pending').length,
+    processing: logisticsData.orders.filter(o => o.status === 'processing').length,
+    shipped: logisticsData.orders.filter(o => o.status === 'shipped').length,
+    delivered: logisticsData.orders.filter(o => o.status === 'delivered').length,
   };
 
-  const timeline = [
+  const timeline = selectedOrder ? [
     { status: 'pending', label: 'Order Placed', completed: true },
     { status: 'processing', label: 'Processing', completed: selectedOrder.status !== 'pending' },
     { status: 'shipped', label: 'Shipped', completed: selectedOrder.status === 'shipped' || selectedOrder.status === 'delivered' },
     { status: 'delivered', label: 'Delivered', completed: selectedOrder.status === 'delivered' },
-  ];
+  ] : [];
+
+  if (error) {
+    return (
+      <div className="p-4 lg:p-8 space-y-6">
+        <Card className="border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20">
+          <CardContent className="p-6">
+            <p className="text-red-700 dark:text-red-400">Error loading logistics: {error}</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 lg:p-8 space-y-6">
@@ -73,7 +130,7 @@ export const Logistics = () => {
               <Clock className="h-8 w-8 text-yellow-500" />
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Pending</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{statusCounts.pending}</p>
+                <p className="text-2xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : statusCounts.pending}</p>
               </div>
             </div>
           </CardContent>
@@ -85,7 +142,7 @@ export const Logistics = () => {
               <Package className="h-8 w-8 text-blue-500" />
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Processing</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{statusCounts.processing}</p>
+                <p className="text-2xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : statusCounts.processing}</p>
               </div>
             </div>
           </CardContent>
@@ -97,7 +154,7 @@ export const Logistics = () => {
               <Truck className="h-8 w-8 text-purple-500" />
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Shipped</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{statusCounts.shipped}</p>
+                <p className="text-2xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : statusCounts.shipped}</p>
               </div>
             </div>
           </CardContent>
@@ -109,7 +166,7 @@ export const Logistics = () => {
               <CheckCircle className="h-8 w-8 text-green-500" />
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Delivered</p>
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{statusCounts.delivered}</p>
+                <p className="text-2xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : statusCounts.delivered}</p>
               </div>
             </div>
           </CardContent>
@@ -124,31 +181,37 @@ export const Logistics = () => {
             <CardTitle>Active Orders</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="max-h-[600px] overflow-y-auto">
-              {orders.map((order, index) => (
-                <div key={order.id}>
-                  <div
-                    className={`p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors ${
-                      selectedOrder?.id === order.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
-                    }`}
-                    onClick={() => setSelectedOrder(order)}
-                  >
-                    <div className="flex items-start justify-between mb-2">
-                      <div>
-                        <p className="font-bold text-gray-900 dark:text-white">{order.id}</p>
-                        <p className="text-sm text-gray-600 dark:text-gray-400">{order.customer}</p>
+            {isLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader className="h-5 w-5 animate-spin text-gray-400" />
+              </div>
+            ) : (
+              <div className="max-h-[600px] overflow-y-auto">
+                {logisticsData.orders.map((order, index) => (
+                  <div key={order.id}>
+                    <div
+                      className={`p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors ${
+                        selectedOrder?.id === order.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
+                      }`}
+                      onClick={() => setSelectedOrder(order)}
+                    >
+                      <div className="flex items-start justify-between mb-2">
+                        <div>
+                          <p className="font-bold text-gray-900 dark:text-white">{order.id}</p>
+                          <p className="text-sm text-gray-600 dark:text-gray-400">{order.customer || order.customerName}</p>
+                        </div>
+                        {getStatusIcon(order.status)}
                       </div>
-                      {getStatusIcon(order.status)}
+                      <div className="flex items-center justify-between mt-2">
+                        <Badge variant={getStatusVariant(order.status)}>{order.status}</Badge>
+                        <span className="text-sm font-bold text-gray-900 dark:text-white">₱{(order.total || 0).toFixed(2)}</span>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between mt-2">
-                      <Badge variant={getStatusVariant(order.status)}>{order.status}</Badge>
-                      <span className="text-sm font-bold text-gray-900 dark:text-white">₱{order.total.toFixed(2)}</span>
-                    </div>
+                    {index < logisticsData.orders.length - 1 && <Separator />}
                   </div>
-                  {index < orders.length - 1 && <Separator />}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
 

@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRetail } from '../context/RetailContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
-import { Search, Package, AlertCircle, Filter } from 'lucide-react';
+import { Search, Package, AlertCircle, Filter, Loader } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -20,16 +20,60 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
+import apiClient from '../services/api';
 
 export const Inventory = () => {
   const { products } = useRetail();
+  const [inventoryData, setInventoryData] = useState({
+    alerts: [],
+    lowStock: [],
+    products: [],
+  });
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('all');
   const [filterStock, setFilterStock] = useState('all');
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const categories = Array.from(new Set(products.map(p => p.category)));
+  useEffect(() => {
+    const fetchInventoryData = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        
+        // Fetch alerts and low stock products
+        const alertsResponse = await apiClient.getInventoryAlerts();
+        const lowStockResponse = await apiClient.getLowStockProducts();
+        
+        setInventoryData({
+          alerts: alertsResponse.alerts || [],
+          lowStock: lowStockResponse.products || [],
+          products: products, // Use context products as fallback
+        });
+      } catch (err) {
+        console.error('Failed to fetch inventory data:', err);
+        setError(err.message);
+        // Use fallback data from context
+        setInventoryData({
+          alerts: [],
+          lowStock: products.filter(p => p.stock <= p.lowStockThreshold),
+          products: products,
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
 
-  const filteredProducts = products.filter(product => {
+    fetchInventoryData();
+    
+    // Set up polling interval (refresh every 120 seconds)
+    const interval = setInterval(fetchInventoryData, 120000);
+    return () => clearInterval(interval);
+  }, [products]);
+
+  const categories = Array.from(new Set(inventoryData.products.map(p => p.category)));
+
+  const filteredProducts = inventoryData.products.filter(product => {
     const matchesSearch =
       product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       product.sku.toLowerCase().includes(searchTerm.toLowerCase());
@@ -50,6 +94,23 @@ export const Inventory = () => {
     return { label: 'In Stock', variant: 'default', color: 'text-green-600' };
   };
 
+  if (error) {
+    return (
+      <div className="p-4 lg:p-8 space-y-6">
+        <Card className="border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20">
+          <CardContent className="p-6">
+            <p className="text-red-700 dark:text-red-400">Error loading inventory: {error}</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  const totalProducts = inventoryData.products.length;
+  const inStockCount = inventoryData.products.filter(p => p.stock > p.lowStockThreshold).length;
+  const lowStockCount = inventoryData.products.filter(p => p.stock <= p.lowStockThreshold && p.stock > 0).length;
+  const outOfStockCount = inventoryData.products.filter(p => p.stock === 0).length;
+
   return (
     <div className="p-4 lg:p-8 space-y-6">
       {/* Header */}
@@ -68,7 +129,7 @@ export const Inventory = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Total Products</p>
-                <p className="text-xl font-bold text-gray-900 dark:text-white">{products.length}</p>
+                <p className="text-xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : totalProducts}</p>
               </div>
             </div>
           </CardContent>
@@ -82,9 +143,7 @@ export const Inventory = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">In Stock</p>
-                <p className="text-xl font-bold text-gray-900 dark:text-white">
-                  {products.filter(p => p.stock > p.lowStockThreshold).length}
-                </p>
+                <p className="text-xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : inStockCount}</p>
               </div>
             </div>
           </CardContent>
@@ -98,9 +157,7 @@ export const Inventory = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Low Stock</p>
-                <p className="text-xl font-bold text-gray-900 dark:text-white">
-                  {products.filter(p => p.stock <= p.lowStockThreshold && p.stock > 0).length}
-                </p>
+                <p className="text-xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : lowStockCount}</p>
               </div>
             </div>
           </CardContent>
@@ -114,9 +171,7 @@ export const Inventory = () => {
               </div>
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Out of Stock</p>
-                <p className="text-xl font-bold text-gray-900 dark:text-white">
-                  {products.filter(p => p.stock === 0).length}
-                </p>
+                <p className="text-xl font-bold text-gray-900 dark:text-white">{isLoading ? '...' : outOfStockCount}</p>
               </div>
             </div>
           </CardContent>

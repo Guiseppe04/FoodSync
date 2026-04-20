@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRetail } from '../context/RetailContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Badge } from '../components/ui/badge';
 import { Separator } from '../components/ui/separator';
-import { DollarSign, Smartphone, Wallet, TrendingUp, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { DollarSign, Smartphone, Wallet, TrendingUp, AlertCircle, CheckCircle2, Loader } from 'lucide-react';
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import apiClient from '../services/api';
 
 const dailyPayments = [
   { day: 'Mon', cash: 4200, gcash: 5800 },
@@ -18,21 +19,87 @@ const dailyPayments = [
 
 export const Payments = () => {
   const { sales } = useRetail();
+  const [paymentData, setPaymentData] = useState({
+    cash: 0,
+    gcash: 0,
+    card: 0,
+    maya: 0,
+    totalRevenue: 0,
+    transactions: [],
+    summary: null,
+  });
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const cashSales = sales.filter(s => s.paymentMethod === 'Cash');
-  const gcashSales = sales.filter(s => s.paymentMethod === 'GCash');
+  useEffect(() => {
+    const fetchPaymentData = async () => {
+      try {
+        setIsLoading(true);
+        setError(null);
+        
+        // Fetch payment summary
+        const summaryResponse = await apiClient.getPaymentSummary();
+        
+        setPaymentData({
+          cash: summaryResponse.cash || 0,
+          gcash: summaryResponse.gcash || 0,
+          card: summaryResponse.card || 0,
+          maya: summaryResponse.maya || 0,
+          totalRevenue: summaryResponse.total || 0,
+          transactions: summaryResponse.recentTransactions || [],
+          summary: summaryResponse,
+        });
+      } catch (err) {
+        console.error('Failed to fetch payment data:', err);
+        setError(err.message);
+        // Fallback to context data
+        const cashSales = sales.filter(s => s.paymentMethod === 'Cash');
+        const gcashSales = sales.filter(s => s.paymentMethod === 'GCash');
+        const totalCash = cashSales.reduce((sum, s) => sum + s.amount, 0);
+        const totalGCash = gcashSales.reduce((sum, s) => sum + s.amount, 0);
+        
+        setPaymentData({
+          cash: totalCash,
+          gcash: totalGCash,
+          card: 0,
+          maya: 0,
+          totalRevenue: totalCash + totalGCash,
+          transactions: sales,
+          summary: null,
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
 
-  const totalCash = cashSales.reduce((sum, s) => sum + s.amount, 0);
-  const totalGCash = gcashSales.reduce((sum, s) => sum + s.amount, 0);
-  const totalRevenue = totalCash + totalGCash;
+    fetchPaymentData();
+    
+    // Set up polling interval (refresh every 60 seconds)
+    const interval = setInterval(fetchPaymentData, 60000);
+    return () => clearInterval(interval);
+  }, [sales]);
 
   const paymentDistribution = [
-    { name: 'Cash', value: totalCash, color: '#10b981', count: cashSales.length },
-    { name: 'GCash', value: totalGCash, color: '#3b82f6', count: gcashSales.length },
-  ];
+    { name: 'Cash', value: paymentData.cash, color: '#10b981' },
+    { name: 'GCash', value: paymentData.gcash, color: '#3b82f6' },
+    { name: 'Card', value: paymentData.card, color: '#f59e0b' },
+    { name: 'Maya', value: paymentData.maya, color: '#8b5cf6' },
+  ].filter(p => p.value > 0);
 
-  const gcashPercentage = ((totalGCash / totalRevenue) * 100).toFixed(1);
-  const cashPercentage = ((totalCash / totalRevenue) * 100).toFixed(1);
+  const cashPercentage = ((paymentData.cash / paymentData.totalRevenue) * 100).toFixed(1);
+  const gcashPercentage = ((paymentData.gcash / paymentData.totalRevenue) * 100).toFixed(1);
+
+  if (error) {
+    return (
+      <div className="p-4 lg:p-8 space-y-6">
+        <Card className="border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20">
+          <CardContent className="p-6">
+            <p className="text-red-700 dark:text-red-400">Error loading payment data: {error}</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 lg:p-8 space-y-6">
@@ -50,7 +117,7 @@ export const Payments = () => {
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Total Revenue</p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
-                  ₱{totalRevenue.toFixed(2)}
+                  ₱{isLoading ? '...' : paymentData.totalRevenue.toFixed(2)}
                 </p>
                 <div className="flex items-center gap-1 mt-2 text-sm text-green-600">
                   <TrendingUp className="h-4 w-4" />
@@ -70,9 +137,9 @@ export const Payments = () => {
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Cash Payments</p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
-                  ₱{totalCash.toFixed(2)}
+                  ₱{isLoading ? '...' : paymentData.cash.toFixed(2)}
                 </p>
-                <p className="text-sm text-gray-500 mt-2">{cashSales.length} transactions</p>
+                <p className="text-sm text-gray-500 mt-2">{cashPercentage}% of total</p>
               </div>
               <div className="p-3 rounded-lg bg-green-100 dark:bg-green-900/20">
                 <Wallet className="h-6 w-6 text-green-600 dark:text-green-400" />
@@ -87,9 +154,9 @@ export const Payments = () => {
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">GCash Payments</p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
-                  ₱{totalGCash.toFixed(2)}
+                  ₱{isLoading ? '...' : paymentData.gcash.toFixed(2)}
                 </p>
-                <p className="text-sm text-gray-500 mt-2">{gcashSales.length} transactions</p>
+                <p className="text-sm text-gray-500 mt-2">{gcashPercentage}% of total</p>
               </div>
               <div className="p-3 rounded-lg bg-blue-100 dark:bg-blue-900/20">
                 <Smartphone className="h-6 w-6 text-blue-600 dark:text-blue-400" />
@@ -107,7 +174,7 @@ export const Payments = () => {
                   <CheckCircle2 className="h-6 w-6 text-green-500" />
                   <p className="text-lg font-bold text-green-600">Complete</p>
                 </div>
-                <p className="text-sm text-gray-500 mt-2">Last sync: 2 min ago</p>
+                <p className="text-sm text-gray-500 mt-2">{isLoading ? 'Syncing...' : 'Up to date'}</p>
               </div>
               <div className="p-3 rounded-lg bg-green-100 dark:bg-green-900/20">
                 <CheckCircle2 className="h-6 w-6 text-green-600 dark:text-green-400" />
